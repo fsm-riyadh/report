@@ -832,7 +832,7 @@ const STAT = ['Completed','In Progress','Dispatched','Committed','M Cust','M STC
 const SCOL = {'Completed':'--s-done','In Progress':'--s-prog','Dispatched':'--s-disp','Committed':'--s-comm','M Cust':'--s-mcust','M STC':'--s-mstc'};
 const SAR = {'Completed':'منجز','In Progress':'قيد العمل','Dispatched':'لم يبدأ (Dispatched)','Committed':'Committed','M Cust':'معلّق - العميل','M STC':'معلّق - STC'};
 const FILTERS = [['per','الفترة'],['zone','المنطقة'],['net','الشبكة'],['fault','نوع العطل'],['tt','نوع المهمة'],['fam','عائلة الخدمة'],['svc','الخدمة'],['sup','المشرف'],['ctl','الكنترول'],['st','الحالة'],['sev','الأولوية']];
-const TABS = [['dash','📊 داشبورد'],['ov','نظرة عامة'],['per','الفترات'],['svc','الخدمات'],['sla','SLA والتأخير'],['ppl','الفنيين والمشرفين'],['tst','👥 حالة الفنيين'],['kpi','📈 KPI'],['cmp','⚖️ المقارنة'],['cum','📚 التراكمي'],['codes','أكواد الإقفال'],['mca','🔍 تحليل المخلوف'],['cab','🔌 الكوابل'],['list','قائمة الأوامر'],['sup','🛠 الدعم اللوجستي (بايونير)'],['extra','غير مسندة (Confirmed/Dispatched)'],['auto','الاسناد الآلي'],['final','التقرير النهائي'],['mail','📧 إيميل التقرير'],['msp','MSP'],['wk','التقرير الأسبوعي والشهري'],['sm','📝 ملخص الأداء']];
+const TABS = [['dash','📊 داشبورد'],['flow','⏱ تدفق الطلبات'],['ov','نظرة عامة'],['per','الفترات'],['svc','الخدمات'],['sla','SLA والتأخير'],['ppl','الفنيين والمشرفين'],['tst','👥 حالة الفنيين'],['kpi','📈 KPI'],['cmp','⚖️ المقارنة'],['cum','📚 التراكمي'],['codes','أكواد الإقفال'],['mca','🔍 تحليل المخلوف'],['cab','🔌 الكوابل'],['list','قائمة الأوامر'],['sup','🛠 الدعم اللوجستي (بايونير)'],['extra','غير مسندة (Confirmed/Dispatched)'],['auto','الاسناد الآلي'],['final','التقرير النهائي'],['mail','📧 إيميل التقرير'],['msp','MSP'],['wk','التقرير الأسبوعي والشهري'],['sm','📝 ملخص الأداء']];
 let OPENMS = null, MSSCROLL = {};
 document.addEventListener('click', e => { if (!e.target.closest('details.ms')){ document.querySelectorAll('details.ms[open]').forEach(d => d.open = false); OPENMS = null; OPENAF = null; OPENXF = false; } });
 let F = {}, TAB = 'dash', SORT = {}, Q = '', SVCDIM = 'svc', CODEDIM = 'zone';
@@ -1616,11 +1616,125 @@ async function frXlsx(list){
   z.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:T${list.length + 1}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="12.95"/><cols>${widths}</cols><sheetData>${body}</sheetData></worksheet>`);
   return await z.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
+/* ⏱ تدفق الطلبات — every loaded site file saves a snapshot (orders whose PLAN DATE = that day, counted by zone & status, like the Zone table);
+   the difference between two snapshots = orders added in between */
+const FLOW_COLS = [['Assigned','Dispatched'],['Working','In Progress'],['Completed','Completed'],['M-STC','M STC'],['M-CUST','M Cust']];
+let FLOW = (() => { try { return JSON.parse(localStorage.getItem('fsm_flow') || 'null') || {}; } catch(e){ return {}; } })();   // {day: [{t:'HH:MM', z:{'ZONE|B': {Dispatched:n,...}}}]}
+let FLOWDAY = '';
+const FLOW_END = 22 * 60 + 30;   // 10:30 PM
+(() => { let ch = false; for (const d of Object.keys(FLOW)){ const m = {};
+    for (const x of FLOW[d]){ const h = String(x.t).slice(0, 2) + ':00'; if (h !== x.t) ch = true; if (!m[h] || x.t >= m[h].orig){ m[h] = {t: h, z: x.z, orig: x.t}; } else ch = true; }
+    FLOW[d] = Object.values(m).map(x => ({t: x.t, z: x.z})).sort((a, b) => a.t < b.t ? -1 : 1); }
+  if (ch) try { localStorage.setItem('fsm_flow', JSON.stringify(FLOW)); } catch(e){} })();
+/* manual snapshots for 2026-12-01 (from the hourly images) — added once; real snapshots at the same time are kept */
+(() => { const day = '2026-12-01', key = 'fsm_flow_seed_' + day; if (window.FSM_VIEW) return;
+  try { if (localStorage.getItem(key)) return; } catch(e){ return; }
+  const mk = (e, s) => { const o = {}, st = ['Dispatched','In Progress','Completed','M STC','M Cust'];
+    o['RIYADH EAST'] = {}; o['RIYADH SOUTH'] = {}; st.forEach((k, i) => { o['RIYADH EAST'][k] = e[i]; o['RIYADH SOUTH'][k] = s[i]; }); return o; };
+  const seedS = [
+    {t: '16:00', z: mk([69, 18, 14, 4, 4],   [108, 19, 23, 7, 0])},
+    {t: '17:00', z: mk([54, 30, 23, 19, 15], [66, 39, 51, 21, 16])},
+    {t: '18:00', z: mk([52, 29, 35, 24, 16], [56, 43, 58, 29, 22])},
+    {t: '19:00', z: mk([48, 37, 43, 27, 17], [52, 38, 75, 33, 29])}];
+  const L = FLOW[day] || (FLOW[day] = []);
+  for (const x of seedS) if (!L.some(y => y.t === x.t)) L.push(x);
+  L.sort((a, b) => a.t < b.t ? -1 : 1);
+  try { localStorage.setItem('fsm_flow', JSON.stringify(FLOW)); localStorage.setItem(key, '1'); } catch(e){}
+})();
+function flowSave(){ const days = Object.keys(FLOW).sort(); while (days.length > 31) delete FLOW[days.shift()];
+  try { localStorage.setItem('fsm_flow', JSON.stringify(FLOW)); } catch(e){} }
+const flowP2 = n => String(n).padStart(2, '0');
+const flowYmd = d => `${d.getFullYear()}-${flowP2(d.getMonth() + 1)}-${flowP2(d.getDate())}`;
+function flowT12(t){ const h = Number(String(t).split(':')[0]); return `${h % 12 || 12}${h < 12 ? 'AM' : 'PM'}`; }
+function flowTake(){
+  if (window.FSM_VIEW || !D || !D.rows || !ASOF || isNaN(ASOF)) return;
+  if (ASOF.getHours() * 60 + ASOF.getMinutes() > FLOW_END) return;   // after 10:30 PM nothing is counted — the last period is 9PM - 10PM
+  const day = flowYmd(ASOF), t = `${flowP2(ASOF.getHours())}:00`;   // whole hours only (5:44 → 5PM)
+  const SA = FLOW_COLS.map(c => c[1]);
+  const hasPlan = D.rows.some(r => r.plan);
+  const use = D.rows.filter(r => SA.includes(r.st) && (!hasPlan || String(r.plan || '').slice(0, 10) === day));
+  if (!use.length) return;
+  const z = {};
+  for (const r of use){ const k = zfZone(r) + ((r.isB2B || r.zone === 'B2B') ? '|B' : ''); const o = z[k] || (z[k] = {}); o[r.st] = (o[r.st] || 0) + 1; }
+  const L = FLOW[day] || (FLOW[day] = []);
+  const i = L.findIndex(s => s.t === t);
+  if (i >= 0) L[i] = {t, z}; else L.push({t, z});
+  L.sort((a, b) => a.t < b.t ? -1 : 1);
+  flowSave();
+}
+function flowCount(s, zone, st){   // zone '' = all zones; st '' = all statuses — respects «hide B2B»
+  let n = 0;
+  for (const [k, o] of Object.entries(s.z || {})){
+    const [zz, b] = k.split('|'); if (b && HIDEB2B) continue; if (zone && zz !== zone) continue;
+    for (const [x, v] of Object.entries(o)) if (!st || x === st) n += v;
+  }
+  return n;
+}
+function flowView(){
+  const days = Object.keys(FLOW).sort().reverse();
+  if (!FLOWDAY || !FLOW[FLOWDAY]) FLOWDAY = (ASOF && FLOW[flowYmd(ASOF)]) ? flowYmd(ASOF) : (days[0] || '');
+  const S = FLOW[FLOWDAY] || [];
+  const daySel = `<div class="tsbar noimg"><b>اليوم (PLAN DATE):</b> <select id="flowDay">${days.map(d => `<option ${d === FLOWDAY ? 'selected' : ''}>${d}</option>`).join('')}</select>
+    ${S.length && !window.FSM_VIEW ? `<button class="btn" id="flowClear">🗑 مسح لقطات هذا اليوم</button>` : ''}</div>`;
+  const help = `<p class="sub">كل مرة تفتح أو تحدّث ملف الموقع، البرنامج يحفظ لقطة بالوقت (وقت آخر تحديث في البيانات) فيها عدد أوامر اليوم حسب PLAN DATE لكل زون. الفرق بين كل لقطة واللي قبلها = الأوامر المضافة في هذي الفترة. أول لقطة = كل الأوامر من بداية اليوم إلى وقتها. آخر فترة هي 9PM - 10PM، والملفات بعد الساعة 10:30 مساءً ما تنحسب.</p>`;
+  if (!S.length) return `<div class="card"><h2>⏱ تدفق الطلبات</h2>${help}${daySel}<div class="empty">لا توجد لقطات بعد — افتح ملف الموقع وتنحفظ أول لقطة تلقائيًا</div></div>`;
+  const ordZ = (D && D.meta && D.meta.zoneOrder || []).map(z => String(z).toLowerCase());
+  const zk = z => { const i = ordZ.indexOf(z.toLowerCase()); return (z === 'لا يوجد' ? 999 : i < 0 ? 99 : i) + z.toLowerCase(); };
+  const zones = [...new Set(S.flatMap(s => Object.keys(s.z || {}).map(k => k.split('|')[0])))].filter(z => S.some(s => flowCount(s, z))).sort((a, b) => zk(a) < zk(b) ? -1 : 1);
+  const heads = S.map((s, i) => i === 0 ? (s.t > '08:00' ? `8AM - ${flowT12(s.t)}` : `Until ${flowT12(s.t)}`) : `${flowT12(S[i - 1].t)} - ${flowT12(s.t)}`);
+  const diffs = (zone, st) => S.map((s, i) => flowCount(s, zone, st) - (i ? flowCount(S[i - 1], zone, st) : 0));
+  const rowPair = (name, d, cls) => { const tot = d.reduce((a, b) => a + b, 0);
+    return `<tr${cls ? ` class="${cls}"` : ''}><td class="zn" rowspan="2">${esc(name)}</td>${d.map(v => `<td>${v}</td>`).join('')}<td class="tot">${tot}</td></tr>
+    <tr class="zp">${d.map(v => `<td>${pct(v, tot)}%</td>`).join('')}<td>100%</td></tr>`; };
+  const ptable = st => { let t = `<table class="pv zs"><tr><th>Zone</th>${heads.map(x => `<th>${x}</th>`).join('')}<th>Total</th></tr>`;
+    for (const z of zones) t += rowPair(z, diffs(z, st));
+    if (zones.length !== 1) t += rowPair('Grand Total', diffs('', st), 'zsall');
+    return t + '</table>'; };
+  const h = ptable(''), hc = ptable('Completed');
+  const G = diffs('', ''), GC = diffs('', 'Completed');
+  // tiles: total, peak, average per hour (after the first snapshot)
+  const tot = G.reduce((a, b) => a + b, 0);
+  let pk = -1; G.forEach((v, i) => { if (i && (pk < 0 || v > G[pk])) pk = i; });
+  const mins = t => { const [a, b] = t.split(':').map(Number); return a * 60 + b; };
+  const span = S.length > 1 ? (mins(S[S.length - 1].t) - mins(S[0].t)) / 60 : 0;
+  const after = G.slice(1).reduce((a, b) => a + b, 0);
+  const tl = tiles([
+    {k: 'إجمالي أوامر اليوم', v: tot, s: LANG === 'en' ? `until ${flowT12(S[S.length - 1].t)} · ${S.length} snapshots` : `حتى ${flowT12(S[S.length - 1].t)} · ${S.length} لقطة`},
+    {k: 'أعلى فترة', v: pk > 0 ? G[pk] : '—', s: pk > 0 ? heads[pk] : 'يحتاج لقطتين على الأقل'},
+    {k: 'متوسط الساعة', v: span > 0 ? (after / span).toFixed(1) : '—', s: span > 0 ? (LANG === 'en' ? `from ${flowT12(S[0].t)} to ${flowT12(S[S.length - 1].t)}` : `من ${flowT12(S[0].t)} إلى ${flowT12(S[S.length - 1].t)}`) : 'يحتاج لقطتين على الأقل'}]);
+  const bars = S.length > 1 ? hbars(G.slice(1).map((v, i) => ({l: heads[i + 1], v}))) : '';
+  const totC = GC.reduce((a, b) => a + b, 0);
+  let pkC = -1; GC.forEach((v, i) => { if (i && (pkC < 0 || v > GC[pkC])) pkC = i; });
+  const afterC = GC.slice(1).reduce((a, b) => a + b, 0);
+  const tlC = tiles([
+    {k: 'إجمالي المنجز اليوم', v: totC, s: `${pct(totC, tot)}% ${LANG === 'en' ? 'of today\'s orders' : 'من أوامر اليوم'}`},
+    {k: 'أعلى فترة إنجاز', v: pkC > 0 ? GC[pkC] : '—', s: pkC > 0 ? heads[pkC] : 'يحتاج لقطتين على الأقل'},
+    {k: 'متوسط الإنجاز في الساعة', v: span > 0 ? (afterC / span).toFixed(1) : '—', s: span > 0 ? (LANG === 'en' ? `from ${flowT12(S[0].t)} to ${flowT12(S[S.length - 1].t)}` : `من ${flowT12(S[0].t)} إلى ${flowT12(S[S.length - 1].t)}`) : 'يحتاج لقطتين على الأقل'}]);
+  const barsC = S.length > 1 ? hbars(GC.slice(1).map((v, i) => ({l: heads[i + 1], v, c: '--s-done'}))) : '';
+  // snapshots list (cumulative), editable time, delete
+  const RO = !!window.FSM_VIEW;
+  const snapRows = S.map((s, i) => `<tr><td>${RO ? flowT12(s.t) : `<select class="flowT" data-fi="${i}">${Array.from({length: 24}, (_, h) => { const v = flowP2(h) + ':00'; return `<option value="${v}" ${v === s.t.slice(0, 2) + ':00' ? 'selected' : ''}>${flowT12(v)}</option>`; }).join('')}</select>`}</td>${zones.map(z => `<td>${flowCount(s, z)}</td>`).join('')}<td class="tot">${flowCount(s, '')}</td>${FLOW_COLS.map(([, st]) => `<td>${flowCount(s, '', st)}</td>`).join('')}${RO ? '' : `<td><a href="#" class="flowDel" data-fi="${i}" title="حذف اللقطة">✕</a></td>`}</tr>`).join('');
+  const snaps = `<div class="scroll" dir="ltr"><table class="pv zs"><tr><th>Time</th>${zones.map(z => `<th>${esc(z)}</th>`).join('')}<th>Total</th>${FLOW_COLS.map(c => `<th>${c[0]}</th>`).join('')}${RO ? '' : '<th></th>'}</tr>${snapRows}</table></div>`;
+  return `<div class="card"><h2>⏱ تدفق الطلبات — الأوامر المضافة في كل فترة (${esc(FLOWDAY)})</h2>${help}${daySel}${tl}<div class="scroll" dir="ltr">${h}</div></div>
+  <div class="card"><h2>✅ الأوامر المنجزة (COMPLETED) في كل فترة (${esc(FLOWDAY)})</h2><p class="sub">الفرق في عدد Completed بين كل لقطة واللي قبلها = الأوامر اللي انقفلت في هذي الفترة.</p>${tlC}<div class="scroll" dir="ltr">${hc}</div></div>
+  ${bars ? `<div class="card"><h2>الأوامر المضافة والمنجزة بعد أول لقطة</h2><h3>المضافة</h3>${bars}<h3>المنجزة (COMPLETED)</h3>${barsC}</div>` : ''}
+  <div class="card"><h2>اللقطات المحفوظة (العدد التراكمي)</h2><p class="sub${RO ? ' hidden' : ''}">تقدر تعدّل ساعة اللقطة لو تبيها تطابق ساعة معيّنة، أو تحذف لقطة غلط. لو فتحت أكثر من ملف في نفس الساعة، يُحفظ آخر واحد.</p>${snaps}</div>`;
+}
+function flowBind(){
+  const ds = document.getElementById('flowDay'); if (ds) ds.onchange = () => { FLOWDAY = ds.value; draw(); };
+  const cl = document.getElementById('flowClear'); if (cl) cl.onclick = () => { if (!confirm((LANG === 'en' ? 'Delete all snapshots of ' : 'حذف كل لقطات يوم ') + FLOWDAY + ' ?')) return; delete FLOW[FLOWDAY]; FLOWDAY = ''; flowSave(); draw(); };
+  document.querySelectorAll('.flowDel').forEach(a => a.onclick = e => { e.preventDefault(); const L = FLOW[FLOWDAY]; if (!L) return; L.splice(+a.dataset.fi, 1); if (!L.length) delete FLOW[FLOWDAY]; flowSave(); const y = window.scrollY; draw(); window.scrollTo(0, y); });
+  document.querySelectorAll('.flowT').forEach(inp => inp.onchange = () => { const L = FLOW[FLOWDAY]; if (!L || !/^\d{2}:00$/.test(inp.value)) return;
+    const s = L[+inp.dataset.fi], j = L.findIndex(x => x.t === inp.value && x !== s);
+    if (j >= 0){ toast(LANG === 'en' ? 'There is already a snapshot at this time' : 'فيه لقطة بنفس الوقت'); inp.value = s.t; return; }
+    s.t = inp.value; L.sort((a, b) => a.t < b.t ? -1 : 1); flowSave(); const y = window.scrollY; draw(); window.scrollTo(0, y); });
+}
 const VIEWS = {
+flow(){ return flowView(); },
 sm(rs){ return smView(rs); },
 dash(rs){ return dashView(rs); },
 sup(){ return supView(); },
-tst(){ return tstView(); },
+tst(){ return tstView() + tsmView(); },
 cmp(){ return cmpView(); },
 cum(){ return cumView(); },
 mail(){ return mailView(); },
@@ -1910,10 +2024,14 @@ const tstToday = () => { const t = new Date(), p = n => String(n).padStart(2, '0
 let TSTORE = (() => { try { const o = JSON.parse(localStorage.getItem('fsm_tstat2') || 'null'); if (o && typeof o === 'object') return o; } catch(e){}
   const m = {}; try { const o = JSON.parse(localStorage.getItem('fsm_tstat') || 'null'); if (o && o.d === tstToday()) for (const [t, st] of Object.entries(o.m || {})) m[t] = {st, perm: false, d: o.d}; } catch(e){} return m; })();
 let TSTAT = {}, TMOVE = {};   // effective status today / transferred technician -> new supervisor
-const tstLive = e => !!(e && e.st && (e.perm || e.d === tstToday()));
+const tstLive = e => !!(e && e.st && (e.until ? tstToday() <= e.until : (e.perm || e.d === tstToday())));
+const tstDur = e => !e ? '' : e.until ? (LANG === 'en' ? `Until ${e.until}` : `حتى ${e.until}`) : e.perm ? 'دائم' : 'اليوم فقط';   // «until a date»: after it the technician goes back to his previous status
 function tstRebuild(){ TSTAT = {}; TMOVE = {}; for (const [t, e] of Object.entries(TSTORE)) if (tstLive(e)){ TSTAT[t] = e.st === 'Other' ? (tstOth(e) || 'Other') : e.st; if (e.st === 'Transferred' && e.to) TMOVE[t] = e.to; } }
-function tstSave(){ for (const [t, e] of Object.entries(TSTORE)) if (!tstLive(e)) delete TSTORE[t]; try { localStorage.setItem('fsm_tstat2', JSON.stringify(TSTORE)); } catch(e){} tstRebuild(); if (typeof khStatusToday === 'function') try { khStatusToday(); } catch(e){} }
-function tstSet(t, patch){ t = String(t || '').toUpperCase(); if (!t) return; const cur = tstLive(TSTORE[t]) ? TSTORE[t] : {perm: false};
+function tstSave(){ for (const [t, e] of Object.entries(TSTORE)) if (!tstLive(e)){ if (e.prev && tstLive(e.prev)) TSTORE[t] = e.prev; else delete TSTORE[t]; } try { localStorage.setItem('fsm_tstat2', JSON.stringify(TSTORE)); } catch(e){} tstRebuild(); if (typeof khStatusToday === 'function') try { khStatusToday(); } catch(e){} }
+function tstSet(t, patch){ t = String(t || '').toUpperCase(); if (!t) return; let cur = tstLive(TSTORE[t]) ? TSTORE[t] : {perm: false};
+  const strip = x => { const y = {...x}; delete y.prev; return y; };
+  if (patch.st && cur.st && patch.st !== cur.st){ if (cur.perm || cur.until) patch = {...patch, prev: strip(cur)}; else if (!cur.prev) patch = {...patch, prev: undefined}; }   // remember a lasting status to go back to
+  if (patch.perm === true) patch = {...patch, until: undefined, prev: undefined};
   const e = {...cur, ...patch, d: tstToday(), at: (() => { const t = new Date(), p = n => String(n).padStart(2, '0'); return `${tstToday()} ${p(t.getHours())}:${p(t.getMinutes())}`; })()};
   if (!e.st){ delete TSTORE[t]; } else { if (e.st !== 'Transferred') delete e.to; if (e.st !== 'Other') delete e.custom; TSTORE[t] = e; } tstSave(); }
 tstSave();
@@ -2027,15 +2145,16 @@ function techFindBind(){
 }
 
 /* ---------- technician status page (absent / sick / transferred …), saved in this browser ---------- */
-let TSTQ = '', TSTF = '', TSTSEL = new Set(), TSTBULK = {st: 'Absent', perm: false, to: ''};
+let TSTQ = '', TSTF = '', TSTSEL = new Set(), TSTBULK = {st: 'Absent', perm: false, until: '', to: ''};
 function tstRows(){
   const lks = (LK && LK.sup) || {}, SH = (LK && LK.shift) || {}, n = {};
   for (const r of (D.rows || [])){ const t = String(r.tech || '').toUpperCase(); if (t && t !== '0') n[t] = (n[t] || 0) + 1; }
   const q = TSTQ.trim().toLowerCase(), WARN = new Set(tstAlerts().map(a => a.t));
-  return Object.keys(lks).map(t => { const e = tstLive(TSTORE[t]) ? TSTORE[t] : null;
-      return {t, tn: tnName(t), sup: lks[t] || '', ctl: ctlFor(t, lks[t]), grp: SH[t] || '', n: n[t] || 0, e}; })
+  const ids = [...Object.keys(lks), ...Object.keys(TSTORE).filter(t => !(t in lks) && tstLive(TSTORE[t]))];
+  return ids.map(t => { const e = tstLive(TSTORE[t]) ? TSTORE[t] : null, miss = !(t in lks);
+      return {t, tn: tnName(t), sup: lks[t] || '', ctl: miss ? '' : ctlFor(t, lks[t]), grp: SH[t] || '', n: n[t] || 0, e, miss}; })
     .filter(o => !TSTF || (TSTF === '*' ? !!o.e : TSTF === '-' ? !o.e : TSTF === '!' ? WARN.has(o.t) : o.e && o.e.st === TSTF))
-    .filter(o => !q || [o.t, o.tn, o.sup, o.ctl, o.grp, o.e && o.e.st, o.e && TST_AR[o.e.st], o.e && o.e.custom, o.e && o.e.to, o.e && o.e.note].some(v => String(v || '').toLowerCase().includes(q)))
+    .filter(o => !q || [o.t, o.miss && 'غير موجود', o.tn, o.sup, o.ctl, o.grp, o.e && o.e.st, o.e && TST_AR[o.e.st], o.e && o.e.custom, o.e && o.e.to, o.e && o.e.note].some(v => String(v || '').toLowerCase().includes(q)))
     .sort((a, b) => (!!b.e - !!a.e) || String(a.sup).localeCompare(String(b.sup)) || a.t.localeCompare(b.t));
 }
 /* «حالة الفنيين»: small table of the teams that are not working today (leave, sick, absent, training, other …) */
@@ -2047,7 +2166,7 @@ function tstNoOrders(){
     .sort((a, b) => OFF.indexOf(a.e.st) - OFF.indexOf(b.e.st) || String(a.sup).localeCompare(String(b.sup)) || a.t.localeCompare(b.t));
   const lab = e => e.st === 'Other' ? (tstOth(e) || TST_AR.Other) : TST_AR[e.st], cnt = [...new Set(L.map(o => lab(o.e)))].map(k => [k, L.filter(o => lab(o.e) === k).length]);
   const body = L.length ? `<div class="scroll" dir="ltr"><table class="pv" style="min-width:0"><tr><th>SN</th><th>FSM ID</th><th>Supervisor</th><th>المجموعة</th><th>Status</th><th>المدة</th></tr>
-    ${L.map((o, i) => `<tr><td>${i + 1}</td><td class="z">${esc(o.t)}</td><td class="z">${esc(o.sup && o.sup !== '0' ? o.sup : 'لا يوجد')}</td><td>${esc(o.grp)}</td><td><span class="tstb ${tstCls(o.e.st)}">${esc(o.e.st === 'Other' ? (tstOth(o.e) || TST_AR.Other) : TST_AR[o.e.st])}</span></td><td>${o.e.perm ? 'دائم' : 'اليوم فقط'}</td></tr>`).join('')}
+    ${L.map((o, i) => `<tr><td>${i + 1}</td><td class="z">${esc(o.t)}${o.t in LS ? '' : ` <span class="bad-txt noimg" title="${LANG === 'en' ? 'Not in the technician list of REPORT_FSM_AUTO' : 'مو موجود في قائمة الفنيين في REPORT_FSM_AUTO'}">⚠</span> ${window.FSM_VIEW ? '' : `<button class="btn noimg" data-tstdel="${esc(o.t)}" style="padding:1px 8px;font-size:11px;color:#b00000" title="${LANG === 'en' ? 'Remove his status' : 'امسح حالته'}">🗑 ${LANG === 'en' ? 'Remove' : 'حذف'}</button>`}`}</td><td class="z">${esc(o.sup && o.sup !== '0' ? o.sup : 'لا يوجد')}</td><td>${esc(o.grp)}</td><td><span class="tstb ${tstCls(o.e.st)}">${esc(o.e.st === 'Other' ? (tstOth(o.e) || TST_AR.Other) : TST_AR[o.e.st])}</span></td><td>${esc(tstDur(o.e))}</td></tr>`).join('')}
     <tr class="g"><td colspan="2">Total</td><td>${L.length}</td><td colspan="3"><div style="width:0;min-width:100%;white-space:normal;line-height:1.5">${cnt.map(([k, n]) => `<span dir="auto" style="display:inline-block;white-space:nowrap;margin:1px 8px">${esc(k)}: ${n}</span>`).join('')}</div></td></tr></table></div>` : '<p class="note">ما فيه فرق متوقفة اليوم — كل الفرق شغّالة ✓</p>';
   return `<div class="card"><h2>الفرق المتوقفة اليوم (${L.length})</h2><p class="sub">الفنيين اللي حالتهم غياب، مريض، إجازة سنوية، بديل جمعة، تدريب، دوائر، أخرى أو بدون أوامر — تتحدث من الجدول تحت</p>${body}</div>`;
 }
@@ -2064,14 +2183,14 @@ function tstView(){
     .map(([k, l]) => `<button data-tstf="${k}" class="${TSTF === k ? 'on' : ''}">${l}</button>`).join('');
   const nSel = [...TSTSEL].filter(t => L.some(o => o.t === t)).length;
   const bulk = `<div class="toolbar tstp"><b>المحدد (${nSel}):</b><select id="tstBSt">${TST_OPTS.map(v => opt(v, TSTBULK.st)).join('')}</select>
-    <select id="tstBPerm"><option value="0" ${TSTBULK.perm ? '' : 'selected'}>اليوم فقط</option><option value="1" ${TSTBULK.perm ? 'selected' : ''}>دائم لين أعدّله</option></select>
+    <select id="tstBPerm"><option value="0" ${!TSTBULK.perm && !TSTBULK.until ? 'selected' : ''}>اليوم فقط</option><option value="2" ${TSTBULK.until ? 'selected' : ''}>إلى تاريخ…</option><option value="1" ${TSTBULK.perm ? 'selected' : ''}>دائم لين أعدّله</option></select>${TSTBULK.until ? `<input type="date" id="tstBU" value="${TSTBULK.until}" min="${tstToday()}">` : ''}
     ${TSTBULK.st === 'Transferred' ? supSel(TSTBULK.to, 'id="tstBTo"') : ''}${TSTBULK.st === 'Other' ? `<input id="tstBCu" value="${esc(TSTBULK.custom || '')}" placeholder="اكتب الحالة">` : ''}
     <button class="btn" id="tstBGo" style="background:var(--navy);color:#fff" ${nSel ? '' : 'disabled'}>✓ تطبيق على المحدد</button><button class="btn" id="tstBClr" ${nSel ? '' : 'disabled'}>✕ مسح حالة المحدد</button></div>`;
   const WA = Object.fromEntries(tstAlerts().map(a => [a.t, a.l.length]));
   const rowsH = L.map(o => { const e = o.e || {}, st = e.st || '';
-    return `<tr${WA[o.t] ? ' style="background:#fff0f0"' : ''}><td><input type="checkbox" data-tstc="${esc(o.t)}" ${TSTSEL.has(o.t) ? 'checked' : ''}></td><td><b>${esc(o.t)}</b></td><td class="l">${esc(o.tn)}</td><td class="l">${esc(o.sup)}</td><td class="l">${esc(o.ctl)}</td><td>${esc(o.grp)}</td><td>${o.n || ''}</td>
+    return `<tr${WA[o.t] ? ' style="background:#fff0f0"' : ''}><td><input type="checkbox" data-tstc="${esc(o.t)}" ${TSTSEL.has(o.t) ? 'checked' : ''}></td><td><b>${esc(o.t)}</b>${o.miss ? `<div class="bad-txt" style="font-size:11px;font-weight:700" title="${LANG === 'en' ? 'Has a saved status but is not in the technician list of REPORT_FSM_AUTO (ZONE&USER) — clear his status or add him to the file' : 'له حالة محفوظة بس مو موجود في قائمة الفنيين في REPORT_FSM_AUTO (ZONE&USER) — امسح حالته أو أضفه للملف'}">⚠ ${LANG === 'en' ? 'not in the file' : 'غير موجود في الملف'}</div>` : ''}</td><td class="l">${esc(o.tn)}</td><td class="l">${esc(o.sup)}</td><td class="l">${esc(o.ctl)}</td><td>${esc(o.grp)}</td><td>${o.n || ''}</td>
       <td class="tstp"><select data-tsts="${esc(o.t)}"><option value="">—</option>${TST_OPTS.map(v => opt(v, st)).join('')}</select>${st === 'Other' ? ` <input data-tstcu="${esc(o.t)}" value="${esc(e.custom || '')}" placeholder="اكتب الحالة" style="width:130px${e.custom ? '' : ';outline:2px solid #c00000'}">` : ''}${st ? ` <span class="tstb ${TST_CLS[st] || ''}">${esc(st === 'Other' ? (tstOth(e) || TST_AR[st]) : TST_AR[st])}</span>` : ''}</td>
-      <td class="tstp">${st ? `<select data-tstp="${esc(o.t)}"><option value="0" ${e.perm ? '' : 'selected'}>اليوم فقط</option><option value="1" ${e.perm ? 'selected' : ''}>دائم لين أعدّله</option></select>` : ''}</td>
+      <td class="tstp">${st ? `<select data-tstp="${esc(o.t)}"><option value="0" ${!e.perm && !e.until ? 'selected' : ''}>اليوم فقط</option><option value="2" ${e.until ? 'selected' : ''}>إلى تاريخ…</option><option value="1" ${e.perm && !e.until ? 'selected' : ''}>دائم لين أعدّله</option></select>${e.until ? ` <input type="date" data-tstu="${esc(o.t)}" value="${e.until}" min="${tstToday()}">` : ''}${e.prev && tstLive(e.prev) ? `<div class="note">${LANG === 'en' ? 'then back to' : 'بعدها يرجع'}: ${esc(tstLab(e.prev.st === 'Other' ? (tstOth(e.prev) || 'Other') : e.prev.st))}</div>` : ''}` : ''}</td>
       <td class="tstp">${st === 'Transferred' ? supSel(e.to || '', `data-tstto="${esc(o.t)}"`) + (e.to ? '' : ' <span class="bad-txt">⚠ اختر المشرف</span>') : ''}</td>
       <td class="tstp">${WA[o.t] ? `<span class="bad-txt" style="font-weight:700">⚠ عنده ${WA[o.t]} أمر مفتوح</span> ` : ''}${st ? `<input data-tstn="${esc(o.t)}" value="${esc(e.note || '')}" placeholder="ملاحظة">` : ''}</td><td class="ltr note">${st ? esc(e.at || '') : ''}</td></tr>`; }).join('');
   return `${tl}${tstNoOrders()}<div class="card"><h2>👥 حالة الفنيين</h2><p class="sub">سجّل حالة أي فني (غياب، مريض، إجازة، محوّل، تدريب…) واختر المدة: «اليوم فقط» تنمسح آخر اليوم، و«دائم» تبقى لين تغيّرها. الحالة تظهر في «فريق المشرف» و«الفرق بدون طلبات» والبحث عن فني — و«محوّل» ينقل أوامر الفني للمشرف الجديد في كل الصفحات. تنحفظ في هذا المتصفح.</p>
@@ -2081,6 +2200,111 @@ function tstView(){
   <div class="scroll" dir="ltr"><table class="ma spt"><thead><tr><th><input type="checkbox" id="tstAll" title="تحديد الكل"></th>${['FSM ID', 'Name', 'Supervisor', 'CONTROL', 'المجموعة', 'أوامر اليوم', 'الحالة', 'المدة', 'محوّل إلى', 'ملاحظة', 'آخر تعديل'].map(h => `<th>${h}</th>`).join('')}</tr></thead>
   <tbody>${rowsH || '<tr><td colspan="12" class="empty">لا يوجد فنيين بهذا الاختيار</td></tr>'}</tbody></table></div></div>`;
 }
+/* 📅 monthly cumulative technician status: days per status (from the daily status history KH.ts) + working days and orders (from the order history KH.o) */
+const tsmT = (ar, en) => LANG === 'en' ? en : ar;
+const TSM_ST = ['Absent', 'Sick', 'Leave', 'Friday off', 'Transferred', 'Training', 'Circuits', 'No tasks', 'Other'];
+const TSM_EN = {'Absent': 'Absent', 'Sick': 'Sick', 'Leave': 'Leave', 'Friday off': 'Friday off', 'Transferred': 'Transferred', 'Training': 'Training', 'Circuits': 'Circuits', 'No tasks': 'No tasks', 'Other': 'Other'};
+let TSM = (() => { const t = new Date(), p = n => String(n).padStart(2, '0'); return {a: `${t.getFullYear()}-${p(t.getMonth() + 1)}-01`, b: tstToday(), sup: '', q: '', selT: ''}; })();
+const TSM_WD = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'], TSM_WDE = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function tsmMonth(k){   // move the range by k months (always a whole month)
+  const d = new Date(TSM.a.replace(/-/g, '/')); d.setDate(1); d.setMonth(d.getMonth() + k);
+  const p = n => String(n).padStart(2, '0'), a = `${d.getFullYear()}-${p(d.getMonth() + 1)}-01`;
+  const e = new Date(d.getFullYear(), d.getMonth() + 1, 0), b = `${e.getFullYear()}-${p(e.getMonth() + 1)}-${p(e.getDate())}`;
+  TSM.a = a; TSM.b = b < tstToday() ? b : tstToday() < a ? b : tstToday();
+}
+function tsmData(){
+  const A = TSM.a, B = TSM.b, inR = d => d >= A && d <= B;
+  const lks = (LK && LK.sup) || {}, SH = (LK && LK.shift) || {}, M = new Map();
+  const get = t => { let o = M.get(t); if (!o){ o = {t, sup: lks[t] || '', grp: SH[t] || '', st: {}, stD: {}, raw: {}, days: new Set(), stDays: new Set(), n: 0, done: 0}; M.set(t, o); } return o; };
+  for (const t of Object.keys(lks)) get(t);
+  for (const x of Object.values(KH.o || {})){ if (!x.t || !inR(x.d)) continue; const o = get(x.t); o.days.add(x.d); o.n++; if (x.st === 'Completed') o.done++; if (!o.sup || o.sup === '0') o.sup = x.s || ''; }
+  const days = Object.keys(KH.ts || {}).filter(inR).sort();
+  for (const d of days) for (const [t, st] of Object.entries(KH.ts[d] || {})){ const k = TSM_ST.includes(st) ? st : 'Other', o = get(String(t).toUpperCase()); o.st[k] = (o.st[k] || 0) + 1; o.stDays.add(d); (o.stD[k] = o.stD[k] || []).push(d); o.raw[d] = st; }
+  let L = [...M.values()].filter(o => o.n || Object.keys(o.st).length);
+  if (TSM.sup) L = L.filter(o => o.sup === TSM.sup);
+  const q = TSM.q.trim().toLowerCase();
+  if (q) L = L.filter(o => [o.t, tnName(o.t), o.sup, o.grp].some(v => String(v || '').toLowerCase().includes(q)));
+  L.sort((a, b) => String(a.sup).localeCompare(String(b.sup)) || a.t.localeCompare(b.t));
+  return {L, days, all: [...M.values()]};
+}
+function tsmView(){
+  if (!KH_READY) return '<div class="card"><h2>📅 التقرير التراكمي الشهري لحالة الفنيين</h2><p class="note">جاري تحميل السجل…</p></div>';
+  const {L, days, all} = tsmData();
+  const sups = [...new Set(all.map(o => o.sup))].filter(x => x && x !== '0').sort((a, b) => a.localeCompare(b));
+  const used = TSM_ST.filter(st => all.some(o => o.st[st]));   // only statuses that happened in the range
+  const bar = `<div class="toolbar"><button class="btn" id="tsmPrev">◀</button><b>${esc((LANG === 'en' ? ['January','February','March','April','May','June','July','August','September','October','November','December'] : MON)[new Date(TSM.a.replace(/-/g, '/')).getMonth()])} ${TSM.a.slice(0, 4)}</b><button class="btn" id="tsmNext">▶</button>
+    <span class="note">${tsmT('من', 'From')}</span><input type="date" id="tsmA" value="${TSM.a}"><span class="note">${tsmT('إلى', 'To')}</span><input type="date" id="tsmB" value="${TSM.b}">
+    <select id="tsmSup"><option value="">— كل المشرفين —</option>${sups.map(x => `<option ${x === TSM.sup ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    <input class="search" id="tsmQ" placeholder="بحث: رقم الفني، الاسم، المشرف..." value="${esc(TSM.q)}"><button class="btn" id="tsmXl" style="background:#1d6f42;color:#fff">📥 Excel</button><span class="note">${L.length} ${tsmT('فني', 'technicians')}</span></div>`;
+  const sum = (f) => L.reduce((a, o) => a + f(o), 0);
+  const tl = tiles([{k: 'أيام فيها حالات مسجلة', v: days.length, s: `${TSM.a} → ${TSM.b}`},
+    ...TSM_ST.filter(st => used.includes(st)).map(st => ({k: TST_AR[st], v: sum(o => o.st[st] || 0), s: LANG === 'en' ? 'days' : 'يوم'}))]);
+  const pctC = o => o.n ? Math.round(100 * o.done / o.n) + '%' : '';
+  let h = `<table class="pv ts"><tr><th>SN</th><th>FSM ID</th><th>Name</th><th>Supervisor</th><th>Group</th><th>Working days</th>${used.map(st => `<th>${TSM_EN[st]}</th>`).join('')}<th>Orders</th><th>Completed</th><th>Completion %</th></tr>`;
+  L.forEach((o, i) => { h += `<tr${TSM.selT === o.t ? ' style="outline:2px solid var(--navy)"' : ''}><td>${i + 1}</td><td><a href="#" data-tsmt="${esc(o.t)}">${esc(o.t)}</a></td><td class="nm">${esc(tnName(o.t))}</td><td class="nm">${esc(o.sup && o.sup !== '0' ? o.sup : 'لا يوجد')}</td><td>${esc(o.grp)}</td><td>${o.days.size || ''}</td>${used.map(st => `<td${o.st[st] ? ` class="${tstCls(st)}" data-tsmt="${esc(o.t)}" style="cursor:pointer;text-decoration:underline" title="${esc((o.stD[st] || []).join('، '))}"` : ''}>${o.st[st] || ''}</td>`).join('')}<td>${o.n || ''}</td><td>${o.done || ''}</td><td>${pctC(o)}</td></tr>`; });
+  const T = {n: sum(o => o.n), done: sum(o => o.done)};
+  h += `<tr class="sm"><td class="lab" colspan="5">Total</td><td>${sum(o => o.days.size)}</td>${used.map(st => `<td>${sum(o => o.st[st] || 0)}</td>`).join('')}<td>${T.n}</td><td>${T.done}</td><td>${pctC(T)}</td></tr></table>`;
+  const body = L.length ? `<div class="scroll" dir="ltr">${h}</div>` : '<p class="note">ما فيه بيانات في هذي الفترة</p>';
+  let det = '';
+  const S = TSM.selT && all.find(o => o.t === TSM.selT);
+  if (S){
+    const nOrd = {}, nDone = {};
+    for (const x of Object.values(KH.o || {})) if (x.t === S.t && x.d >= TSM.a && x.d <= TSM.b){ nOrd[x.d] = (nOrd[x.d] || 0) + 1; if (x.st === 'Completed') nDone[x.d] = (nDone[x.d] || 0) + 1; }
+    const rowsD = []; const d = new Date(TSM.a.replace(/-/g, '/')), end = new Date(TSM.b.replace(/-/g, '/'));
+    for (; d <= end; d.setDate(d.getDate() + 1)){
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const st = S.raw[k] || '', kk = st ? (TSM_ST.includes(st) ? st : 'Other') : '';
+      const lab = st ? `<span class="tstb ${tstCls(kk)}">${esc(tstLab(st))}</span>` : nOrd[k] ? `<span class="tstb on">${esc(tstLab('On duty'))}</span>` : '<span class="note">—</span>';
+      rowsD.push(`<tr><td>${k}</td><td>${(LANG === 'en' ? TSM_WDE : TSM_WD)[d.getDay()]}</td><td>${lab}</td><td>${nOrd[k] || ''}</td><td>${nDone[k] || ''}</td></tr>`);
+    }
+    det = `<div class="card" style="margin-top:12px"><h2>🗓 ${esc(S.t)} — ${esc(tnName(S.t))} <a href="#" id="tsmClose" class="note" style="margin-inline-start:10px">✕ ${tsmT('إغلاق', 'Close')}</a></h2>
+      <p class="sub">${tsmT('حالة الفني في كل يوم من الفترة', 'The technician\'s status on each day of the period')} (${TSM.a} → ${TSM.b})</p>
+      <div class="scroll" dir="ltr"><table class="pv ts" style="min-width:0"><tr><th>Date</th><th>Day</th><th>Status</th><th>Orders</th><th>Completed</th></tr>${rowsD.join('')}</table></div></div>`;
+  }
+  return `<div class="card" id="tsmCard"><h2>📅 التقرير التراكمي الشهري لحالة الفنيين</h2><p class="sub">لكل فني: عدد الأيام في كل حالة (غياب، مريض، إجازة…) خلال الفترة، وأيام العمل (الأيام اللي عنده فيها أوامر)، وأوامره ونسبة إنجازه. الحالات تنحفظ يوميًا من صفحة «حالة الفنيين» — اليوم اللي ما انفتح فيه التقرير ما تنحفظ له حالة.</p><p class="note">${tsmT('👆 اضغط على رقم الفني أو على أي رقم ملوّن عشان تشوف حالته يوم بيوم.', '👆 Click a technician ID or any coloured number to see his status day by day.')}</p>${bar}${tl}${body}${det}</div>`;
+}
+const TSM_CODE = {'On duty': 'P', 'Absent': 'A', 'Sick': 'S', 'Leave': 'L', 'Friday off': 'F', 'Transferred': 'T', 'Training': 'TR', 'Circuits': 'C', 'No tasks': 'N', 'Other': 'O'};
+async function tsmExcel(){
+  const {L} = tsmData(), A = TSM.a, B = TSM.b;
+  const used = TSM_ST.filter(st => L.some(o => o.st[st]));
+  const P = (a, b) => b ? Math.round(1000 * a / b) / 10 : 0, sv = x => x && x !== '0' ? x : '';
+  const ord = {};
+  for (const x of Object.values(KH.o || {})) if (x.t && x.d >= A && x.d <= B){ const k = x.t + '|' + x.d; ord[k] = (ord[k] || 0) + 1; }
+  const days = []; for (const d = new Date(A.replace(/-/g, '/')), e = new Date(B.replace(/-/g, '/')); d <= e; d.setDate(d.getDate() + 1)) days.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], wd = d => WD[new Date(d.replace(/-/g, '/')).getDay()];
+  const sum = f => L.reduce((a, o) => a + f(o), 0), N = sum(o => o.n), Dn = sum(o => o.done);
+  // Summary
+  const sR = [['SN', 'FSM ID', 'Name', 'Supervisor', 'Group', 'Working days', ...used, 'Orders', 'Completed', 'Completion %']];
+  L.forEach((o, i) => sR.push([i + 1, o.t, xEN(tnName(o.t)), xEN(sv(o.sup)), o.grp, o.days.size, ...used.map(st => o.st[st] ? {v: o.st[st], f: tstCls(st)} : ''), o.n, o.done, P(o.done, o.n)]));
+  sR.push(['Total', '', '', '', '', sum(o => o.days.size), ...used.map(st => sum(o => o.st[st] || 0)), N, Dn, P(Dn, N)]);
+  // Daily: one column per day, a coloured code in each cell
+  const dR = [['FSM ID', 'Name', 'Supervisor', ...days.map(d => d.slice(8) + ' ' + wd(d)), 'Working days', ...used]];
+  L.forEach(o => dR.push([o.t, xEN(tnName(o.t)), xEN(sv(o.sup)), ...days.map(d => { const st = o.raw[d];
+      if (st){ const k = TSM_ST.includes(st) ? st : 'Other'; return {v: TSM_CODE[k], f: tstCls(k)}; }
+      return ord[o.t + '|' + d] ? {v: 'P', f: 'on'} : ''; }), o.days.size, ...used.map(st => o.st[st] || '')]));
+  dR.push(['Total (with status)', '', '', ...days.map(d => L.filter(o => o.raw[d]).length || ''), sum(o => o.days.size), ...used.map(st => sum(o => o.st[st] || 0))]);
+  // Status days: one row per technician per day with a status
+  const xR = [['Date', 'Day', 'FSM ID', 'Name', 'Supervisor', 'Status', 'Orders that day']];
+  for (const d of days) for (const o of L) if (o.raw[d]){ const st = o.raw[d], k = TSM_ST.includes(st) ? st : 'Other';
+    xR.push([d, wd(d), o.t, xEN(tnName(o.t)), xEN(sv(o.sup)), {v: k === 'Other' ? xEN(st) : st, f: tstCls(k)}, ord[o.t + '|' + d] || '']); }
+  const lg = [['Code', 'Status'], [{v: 'P', f: 'on'}, 'On duty (had orders that day)'],
+    ...TSM_ST.map(st => [{v: TSM_CODE[st], f: tstCls(st)}, st]), ['', ''], ['Period', `${A} to ${B}`], ['Note', 'A day the report was not opened has no saved status']];
+  await xlsxDownload(`FSM_Technician_Status_${A}_to_${B}.xlsx`, [
+    {name: 'Summary', rows: sR, bold: [sR.length - 1]}, {name: 'Daily', rows: dR, bold: [dR.length - 1]}, {name: 'Status days', rows: xR}, {name: 'Legend', rows: lg}]);
+}
+function tsmBind(){
+  if (TAB !== 'tst') return;
+  const $$ = id => document.getElementById(id), keep = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
+  const pv = $$('tsmPrev'), nx = $$('tsmNext'); if (!pv) return;
+  pv.onclick = () => { tsmMonth(-1); keep(); }; nx.onclick = () => { tsmMonth(1); keep(); };
+  $$('tsmA').onchange = e => { if (e.target.value){ TSM.a = e.target.value; if (TSM.b < TSM.a) TSM.b = TSM.a; keep(); } };
+  $$('tsmB').onchange = e => { if (e.target.value){ TSM.b = e.target.value; if (TSM.b < TSM.a) TSM.a = TSM.b; keep(); } };
+  $$('tsmSup').onchange = e => { TSM.sup = e.target.value; keep(); };
+  $$('tsmXl').onclick = () => tsmExcel().catch(e => toast(String(e)));
+  document.querySelectorAll('[data-tsmt]').forEach(a => a.onclick = e => { e.preventDefault(); TSM.selT = TSM.selT === a.dataset.tsmt && a.tagName === 'A' ? '' : a.dataset.tsmt; draw(); const c = document.querySelector('#tsmCard .card'); if (c){ const hd = [...document.querySelectorAll('header, .filters, .tabs, nav')].filter(x => getComputedStyle(x).position === 'sticky' || getComputedStyle(x).position === 'fixed').reduce((m, x) => Math.max(m, x.getBoundingClientRect().bottom), 0); window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - hd - 12); } });
+  const cl = $$('tsmClose'); if (cl) cl.onclick = e => { e.preventDefault(); TSM.selT = ''; keep(); };
+  const q = $$('tsmQ'); q.oninput = () => { TSM.q = q.value; const pos = q.selectionStart; keep(); const n = $$('tsmQ'); n.focus(); n.setSelectionRange(pos, pos); };
+}
 function tstBind(){
   if (TAB !== 'tst') return;
   const $$ = id => document.getElementById(id), keep = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
@@ -2088,20 +2312,23 @@ function tstBind(){
   const q = $$('tstQ'); if (q) q.oninput = () => { TSTQ = q.value; const pos = q.selectionStart; keep(); const n = $$('tstQ'); n.focus(); n.setSelectionRange(pos, pos); };
   document.querySelectorAll('[data-tsts]').forEach(s => s.onchange = () => { tstSet(s.dataset.tsts, {st: s.value}); keep();
     if (s.value === 'Transferred' || s.value === 'Other'){ const x = document.querySelector(`[data-tstto="${CSS.escape(s.dataset.tsts)}"],[data-tstcu="${CSS.escape(s.dataset.tsts)}"]`); if (x) x.focus(); } });
-  document.querySelectorAll('[data-tstp]').forEach(s => s.onchange = () => { tstSet(s.dataset.tstp, {perm: s.value === '1'}); keep(); });
+  document.querySelectorAll('[data-tstp]').forEach(s => s.onchange = () => { const t = s.dataset.tstp, cur = TSTORE[String(t).toUpperCase()] || {};
+    tstSet(t, s.value === '1' ? {perm: true} : s.value === '2' ? {perm: false, until: cur.until || tstToday()} : {perm: false, until: undefined}); keep(); });
+  document.querySelectorAll('[data-tstu]').forEach(i => i.onchange = () => { if (!i.value) return; tstSet(i.dataset.tstu, {perm: false, until: i.value < tstToday() ? tstToday() : i.value}); keep(); });
   document.querySelectorAll('[data-tstto]').forEach(s => s.onchange = () => { tstSet(s.dataset.tstto, {to: s.value}); keep(); });
   document.querySelectorAll('[data-tstn]').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter') i.blur(); }; i.onchange = () => { tstSet(i.dataset.tstn, {note: i.value.trim()}); }; });
   document.querySelectorAll('[data-tstc]').forEach(c => c.onchange = () => { if (c.checked) TSTSEL.add(c.dataset.tstc); else TSTSEL.delete(c.dataset.tstc); keep(); });
   const a = $$('tstAll'); if (a) a.onchange = () => { const L = tstRows(); if (a.checked) L.forEach(o => TSTSEL.add(o.t)); else L.forEach(o => TSTSEL.delete(o.t)); keep(); };
   const bs = $$('tstBSt'); if (bs) bs.onchange = () => { TSTBULK.st = bs.value; keep(); };
-  const bp = $$('tstBPerm'); if (bp) bp.onchange = () => { TSTBULK.perm = bp.value === '1'; };
+  const bp = $$('tstBPerm'); if (bp) bp.onchange = () => { TSTBULK.perm = bp.value === '1'; TSTBULK.until = bp.value === '2' ? (TSTBULK.until || tstToday()) : ''; keep(); };
+  const bu = $$('tstBU'); if (bu) bu.onchange = () => { if (bu.value) TSTBULK.until = bu.value < tstToday() ? tstToday() : bu.value; };
   const bt = $$('tstBTo'); if (bt) bt.onchange = () => { TSTBULK.to = bt.value; };
   const bc = $$('tstBCu'); if (bc) bc.oninput = () => { TSTBULK.custom = bc.value; };
   document.querySelectorAll('[data-tstcu]').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter') i.blur(); }; i.oninput = () => tstSet(i.dataset.tstcu, {custom: i.value.trim()}); i.onchange = () => { tstSet(i.dataset.tstcu, {custom: i.value.trim()}); keep(); }; });
   const go = $$('tstBGo'); if (go) go.onclick = () => { const L = new Set(tstRows().map(o => o.t)), ids = [...TSTSEL].filter(t => L.has(t)); if (!ids.length) return;
     if (TSTBULK.st === 'Transferred' && !TSTBULK.to){ toast('اختر المشرف الجديد'); return; }
     if (TSTBULK.st === 'Other' && !String(TSTBULK.custom || '').trim()){ toast('اكتب الحالة'); const c = $$('tstBCu'); if (c) c.focus(); return; }
-    ids.forEach(t => tstSet(t, {st: TSTBULK.st, perm: TSTBULK.perm, to: TSTBULK.to, custom: String(TSTBULK.custom || '').trim()})); TSTSEL.clear(); keep(); toast(`تم: ${ids.length} فني ← ${TST_AR[TSTBULK.st]}`); };
+    ids.forEach(t => tstSet(t, {st: TSTBULK.st, perm: TSTBULK.perm, until: TSTBULK.until || undefined, to: TSTBULK.to, custom: String(TSTBULK.custom || '').trim()})); TSTSEL.clear(); keep(); toast(`تم: ${ids.length} فني ← ${TST_AR[TSTBULK.st]}`); };
   const cl = $$('tstBClr'); if (cl) cl.onclick = () => { const L = new Set(tstRows().map(o => o.t)), ids = [...TSTSEL].filter(t => L.has(t)); ids.forEach(t => tstSet(t, {st: ''})); TSTSEL.clear(); keep(); toast(`انمسحت حالة ${ids.length} فني`); };
   const bk = $$('tstBak'); if (bk) bk.onclick = () => { const x = document.createElement('a');
     x.href = URL.createObjectURL(new Blob([JSON.stringify({fsm_tstat: 1, saved: tstToday(), items: TSTORE}, null, 1)], {type: 'application/json'}));
@@ -2699,7 +2926,7 @@ function cumBind(){
 
 /* ---------- online read-only copy: «📤 نشر» encrypts the numbers with the viewers' password and uploads them to GitHub Pages ---------- */
 const VIEW = !!window.FSM_VIEW;
-const VIEW_TABS = ['dash', 'ov', 'per', 'svc', 'ppl', 'tst', 'kpi', 'cmp', 'cum', 'codes', 'final', 'wk', 'msp'];
+const VIEW_TABS = ['dash', 'flow', 'ov', 'per', 'svc', 'ppl', 'tst', 'kpi', 'cmp', 'cum', 'codes', 'final', 'wk', 'msp'];
 let PUB = (() => { try { return JSON.parse(localStorage.getItem('fsm_pub') || 'null') || {}; } catch(e){ return {}; } })();
 const pubSave = () => { try { localStorage.setItem('fsm_pub', JSON.stringify(PUB)); } catch(e){} };
 const PUB_SKIP = new Set(['fsm_tab', 'fsm_lang', 'fsm_pub', 'fsm_lk', 'fsm_support', 'fsm_names', 'fsm_sm', 'fsm_mca']);
@@ -2801,6 +3028,7 @@ function viewApply(s){
   const ls = s.ls || {}, J = k => { try { return JSON.parse(ls[k] || 'null'); } catch(e){ return null; } };
   for (const [k, v] of Object.entries(ls)) if (!/^fsm_(cmp|cum|tab|lang)$/.test(k)) try { localStorage.setItem(k, v); } catch(e){}
   TSTORE = J('fsm_tstat2') || {}; tstRebuild();
+  FLOW = J('fsm_flow') || {}; FLOWDAY = '';
   const kpi = J('fsm_kpi'); if (kpi && kpi.w) KPI = kpi;
   Object.assign(KP, J('fsm_kp') || {});
   MCA = {}; TNAMES = J('fsm_names') || {};
@@ -2818,7 +3046,7 @@ if (VIEW){
   for (let i = TABS.length - 1; i >= 0; i--) if (!VIEW_TABS.includes(TABS[i][0])) TABS.splice(i, 1);
   const t = TABS.find(x => x[0] === 'tst'); if (t) t[1] = '⛔ الفرق المتوقفة';
   if (!VIEW_TABS.includes(TAB)) TAB = 'dash';
-  VIEWS.tst = () => tstNoOrders();
+  VIEWS.tst = () => tstNoOrders() + tsmView();
   const msp0 = VIEWS.msp; VIEWS.msp = function(...a){ return MSPOK ? msp0.apply(this, a) : VIEW_MSPENC ? `<div class="card" style="max-width:420px;margin:40px auto;text-align:center"><h2>🔒 MSP</h2><p class="sub">هذه الصفحة محمية — أدخل كلمة مرور MSP لعرضها</p><p><input type="password" id="vMspPw" placeholder="كلمة المرور" style="padding:6px 10px;width:80%"></p><button class="btn" id="vMspGo">فتح</button><p class="sub" id="vMspMsg" style="color:#c62828"></p></div>` : '<div class="card"><div class="empty">أرقام MSP غير منشورة</div></div>'; };
 }
 
@@ -3407,14 +3635,16 @@ function wkView(rs){
 }
 /* minimal xlsx writer (JSZip is already bundled) */
 const xEN = v => i18nText(String(v ?? ''));   // Excel is always English
+const XL_FILL = [['on','FFC6E0B4'],['abs','FFFF9999'],['sk','FF9DC3E6'],['lv','FFFFE699'],['fri','FFD9C3F0'],['mv','FFF4B183'],['trn','FFB4C7E7'],['cir','FFC9C9C9'],['off','FFE7E6E6'],['oth','FFF8CBAD']];   // status colours (cells written as {v, f})
 async function xlsxDownload(name, sheets){
   const X = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const col = i => { let s = ''; i++; while (i){ const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; };
   const z = new JSZip();
   const sheetXml = sh => { const w = sh.rows.reduce((a, r) => Math.max(a, r.length), 0);
-    const cols = [...Array(w)].map((_, i) => { const L = Math.max(...sh.rows.map(r => String(r[i] ?? '').length)); return `<col min="${i + 1}" max="${i + 1}" width="${Math.min(45, Math.max(9, L * 1.15 + 2))}" customWidth="1"/>`; }).join('');
-    const rows = sh.rows.map((r, ri) => { const st = ri === 0 ? 1 : (sh.bold || []).includes(ri) ? 2 : 3;
+    const cols = [...Array(w)].map((_, i) => { const L = Math.max(...sh.rows.map(r => String(r[i] && typeof r[i] === 'object' ? r[i].v : (r[i] ?? '')).length)); return `<col min="${i + 1}" max="${i + 1}" width="${Math.min(45, Math.max(9, L * 1.15 + 2))}" customWidth="1"/>`; }).join('');
+    const rows = sh.rows.map((r, ri) => { const st0 = ri === 0 ? 1 : (sh.bold || []).includes(ri) ? 2 : 3;
       return `<row r="${ri + 1}">${r.map((v, ci) => { const ref = col(ci) + (ri + 1);
+        let st = st0; if (v && typeof v === 'object'){ const k = XL_FILL.findIndex(x => x[0] === v.f); if (k >= 0) st = 4 + k; v = v.v; }
         if (v === null || v === undefined || v === '') return `<c r="${ref}" s="${st}"/>`;
         if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${st}"><v>${v}</v></c>`;
         return `<c r="${ref}" s="${st}" t="inlineStr"><is><t>${X(v)}</t></is></c>`; }).join('')}</row>`; }).join('');
@@ -3423,7 +3653,7 @@ async function xlsxDownload(name, sheets){
   z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${X(s.name.slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
   z.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
-  z.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF9900CC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf borderId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  z.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="${4 + XL_FILL.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF9900CC"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/></patternFill></fill>${XL_FILL.map(x => `<fill><patternFill patternType="solid"><fgColor rgb="${x[1]}"/></patternFill></fill>`).join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${4 + XL_FILL.length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf borderId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>${XL_FILL.map((x, i) => `<xf fontId="2" fillId="${4 + i}" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
   sheets.forEach((s, i) => z.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)));
   const blob = await z.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -4043,6 +4273,10 @@ async function snapTrim(cv, pad){          // crop a canvas to its non-white con
 }
 function bind(rs){
   techFindBind();
+  document.querySelectorAll('[data-tstdel]').forEach(b => b.onclick = () => { const t = b.dataset.tstdel;
+    if (!confirm((LANG === 'en' ? 'Remove the status of ' : 'حذف حالة الفني ') + t + ' ?')) return;
+    delete TSTORE[String(t).toUpperCase()]; delete TSTORE[t]; tstSave(); const y = window.scrollY; draw(); window.scrollTo(0, y); toast(LANG === 'en' ? 'Removed' : 'تم الحذف'); });
+  if (TAB === 'flow') flowBind();
   document.querySelectorAll('[data-codesz]').forEach(b => b.onclick = () => { CODES_BYZ = b.dataset.codesz === '1'; try { localStorage.setItem('fsm_codes_byz', CODES_BYZ ? '1' : '0'); } catch(e){} const y = window.scrollY; draw(); window.scrollTo(0, y); });
   { const a = document.getElementById('tstaTog'); if (a) a.onclick = () => { TSTA_OPEN = !TSTA_OPEN; const y = window.scrollY; draw(); window.scrollTo(0, y); };
     const g = document.getElementById('tstaGo'); if (g) g.onclick = () => { TAB = 'tst'; TSTF = '!'; draw(); window.scrollTo(0, 0); };
@@ -4070,6 +4304,7 @@ function bind(rs){
   document.querySelectorAll('[data-teamby]').forEach(ts => ts.onchange = () => { TEAMBY = ts.dataset.teamby; TEAMV = ts.value; if (TEAMBY === 'sup') TEAMSUP = ts.value; const y = window.scrollY; draw(); window.scrollTo(0, y); });
   document.querySelectorAll('select.tst').forEach(s => s.onchange = () => { if (TST_OPTS.includes(s.value)) tstSet(s.dataset.tst, {st: s.value}); const y = window.scrollY; draw(); window.scrollTo(0, y); });
   tstBind();
+  tsmBind();
   kpiBind();
   kpBind();
   mcaBind();
@@ -4098,7 +4333,7 @@ function bind(rs){
         const w = Math.max(card.scrollWidth, card.offsetWidth), h = Math.max(card.scrollHeight, card.offsetHeight);
         const W = w + 60, H = Math.ceil(h * 1.15) + 160, pr = Math.max(0.5, Math.min(2, 16000 / H, 16000 / W));
         const cv = await htmlToImage.toCanvas(card, {pixelRatio: pr, backgroundColor: '#ffffff', width: W, height: H,
-          filter: n => !(n.classList && (n.classList.contains('snap') || n.classList.contains('tog') || n.classList.contains('cmalert')))});
+          filter: n => !(n.classList && (n.classList.contains('snap') || n.classList.contains('tog') || n.classList.contains('cmalert') || n.classList.contains('noimg')))});
         return await snapTrim(cv, Math.round(14 * pr));
       } finally {
         card.classList.remove('capturing');
@@ -4261,6 +4496,7 @@ function start(data, keep){
   document.getElementById('landing').classList.add('hidden');
   ['filters','tabs','main','openBtn','refreshBtn'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.remove('hidden'); });
   if (typeof khMerge === 'function' && KH_READY){ khMerge(D); khStatusToday(); }   // every loaded file goes into the KPI history
+  try { flowTake(); } catch(e){ console.warn(e); }   // ⏱ order-flow snapshot
   draw();
 }
 /* ---- remember the chosen file (File System Access API, Edge/Chrome) ---- */
@@ -4417,6 +4653,20 @@ if (PHONE_FLOW){
 <script>
 /* ---------- language switch (E / A) ---------- */
 const I18N_PAIRS = [
+['غير موجود في الملف','not in the file'],['إلى تاريخ…','Until a date…'],['بعدها يرجع','then back to'],['📅 التقرير التراكمي الشهري لحالة الفنيين','📅 Monthly Cumulative Technician Status'],
+['لكل فني: عدد الأيام في كل حالة (غياب، مريض، إجازة…) خلال الفترة، وأيام العمل (الأيام اللي عنده فيها أوامر)، وأوامره ونسبة إنجازه. الحالات تنحفظ يوميًا من صفحة «حالة الفنيين» — اليوم اللي ما انفتح فيه التقرير ما تنحفظ له حالة.','For each technician: number of days in each status (absent, sick, leave…) during the period, working days (days with orders), and his orders and completion rate. Statuses are saved daily from the «Technician Status» page — a day the report was not opened has no saved status.'],
+['أيام فيها حالات مسجلة','Days with saved statuses'],['— كل المشرفين —','— All supervisors —'],['بحث: رقم الفني، الاسم، المشرف...','Search: technician ID, name, supervisor...'],
+['ما فيه بيانات في هذي الفترة','No data in this period'],['جاري تحميل السجل…','Loading history…'],
+['✅ الأوامر المنجزة (COMPLETED) في كل فترة','✅ Completed Orders per Period'],['الفرق في عدد Completed بين كل لقطة واللي قبلها = الأوامر اللي انقفلت في هذي الفترة.','The difference in Completed between a snapshot and the one before it = orders closed in that period.'],
+['إجمالي المنجز اليوم','Total completed today'],['أعلى فترة إنجاز','Peak completion period'],['متوسط الإنجاز في الساعة','Completed per hour (average)'],
+['الأوامر المضافة والمنجزة بعد أول لقطة','Orders added and completed after the first snapshot'],['المنجزة (COMPLETED)','Completed'],['المضافة','Added'],
+['⏱ تدفق الطلبات — الأوامر المضافة في كل فترة','⏱ Order Flow — Orders Added per Period'],['⏱ تدفق الطلبات','⏱ Order Flow'],
+['كل مرة تفتح أو تحدّث ملف الموقع، البرنامج يحفظ لقطة بالوقت (وقت آخر تحديث في البيانات) فيها عدد أوامر اليوم حسب PLAN DATE لكل زون. الفرق بين كل لقطة واللي قبلها = الأوامر المضافة في هذي الفترة. أول لقطة = كل الأوامر من بداية اليوم إلى وقتها. آخر فترة هي 9PM - 10PM، والملفات بعد الساعة 10:30 مساءً ما تنحسب.','Every time you open or refresh the site file, the program saves a time-stamped snapshot (time of the latest update in the data) with the day\'s orders by PLAN DATE for each zone. The difference between a snapshot and the one before it = orders added in that period. The first snapshot = all orders from the start of the day until its time. The last period is 9PM - 10PM; files after 10:30 PM are not counted.'],
+['اليوم (PLAN DATE):','Day (PLAN DATE):'],['🗑 مسح لقطات هذا اليوم','🗑 Clear this day\'s snapshots'],
+['لا توجد لقطات بعد — افتح ملف الموقع وتنحفظ أول لقطة تلقائيًا','No snapshots yet — open the site file and the first snapshot is saved automatically'],
+['إجمالي أوامر اليوم','Total orders today'],['أعلى فترة','Peak period'],['متوسط الساعة','Average per hour'],['يحتاج لقطتين على الأقل','Needs at least two snapshots'],
+['الأوامر المضافة بعد أول لقطة','Orders added after the first snapshot'],['اللقطات المحفوظة (العدد التراكمي)','Saved snapshots (cumulative count)'],
+['تقدر تعدّل ساعة اللقطة لو تبيها تطابق ساعة معيّنة، أو تحذف لقطة غلط. لو فتحت أكثر من ملف في نفس الساعة، يُحفظ آخر واحد.','You can change a snapshot\'s hour, or delete a wrong snapshot. If you open several files within the same hour, the last one is kept.'],['حذف اللقطة','Delete snapshot'],
 ['📝 ملخص الأداء','📝 Performance Summary'],['ملخص الأداء','Performance Summary'],
 ['حمّل ملف الموقع للمنطقة (لمنطقة غير مسجلة استخدم «كل الأوامر في ملف الموقع — أي فريق»)، اكتب اسمها، واختر الفترة','Load the site file for the region (for an unregistered region use “All orders in the site file — any team”), type its name, and choose the date range'],
 ['التاريخ من:','Date from:'],['الأسبوع الماضي','Last week'],['الأسبوع الحالي','This week'],['الشهر الماضي','Last month'],['الشهر الحالي','This month'],['كل الأيام','All days'],['📄 تنزيل PDF','📄 Download PDF'],
