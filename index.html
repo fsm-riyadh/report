@@ -2939,7 +2939,7 @@ function cumView(){
     <label>النطاق: <select id="cumScope"><option value="">الكل</option>${opts('zone', 'الزون', o => o.z)}${opts('sup', 'المشرف', o => o.s)}${opts('ctl', 'الكنترول', o => o.c)}${opts('grp', 'المجموعة', o => o.g)}</select></label>
     <label>الشهر يبدأ من يوم: <input id="cumSt" type="number" min="1" max="31" value="${st}" style="width:52px"></label>
     <span class="note">السجل: ${all.length.toLocaleString('en-US')} أمر · ${days[0]} → ${last}</span></div>`;
-  const xl = `<div class="toolbar kpitools"><b>📥 ملف Excel تراكمي (كل الأوامر من السجل):</b>
+  const xl = window.FSM_VIEW ? '' : `<div class="toolbar kpitools"><b>📥 ملف Excel تراكمي (كل الأوامر من السجل):</b>
     <button class="btn" data-cumx="m" style="background:#1d6f42;color:#fff">⬇ الشهر المختار</button><button class="btn" data-cumx="y" style="background:#1d6f42;color:#fff">⬇ السنة ${Y}</button><button class="btn" data-cumx="all" style="background:#1d6f42;color:#fff">⬇ كل السجل</button>
     <span class="note">صفحتين: Orders (أمر في كل سطر) و Daily (الأيام مع التراكمي) — حسب النطاق المختار</span></div>`;
   return `<div class="card"><h2>📚 التراكمي — ${esc(M)}${st > 1 ? ' (من يوم ' + st + ')' : ''}${CUM.scope ? ' — ' + esc(CUM.scope.split('|')[1]) : ''}</h2><p class="sub">كل يوم بأرقامه، وجنبه المجموع من أول الشهر لين هذا اليوم · كل ملف تفتحه ينضاف للسجل تلقائيًا، والأيام القديمة تضيفها من صفحة KPI</p>${tools}${xl}<div class="scroll" dir="ltr">${table}</div></div>`;
@@ -4547,7 +4547,7 @@ function start(data, keep){
 /* ---------- full backup: every setting + history in one file, to move the program to another device ---------- */
 /* fsm_tsched (scheduled statuses) is in localStorage and goes with 💾 الإعدادات */
 /* online copy: Excel / sheet download buttons are removed from the page (pages, pop-ups, menus) — and the viewer page is built without the download code */
-if (window.FSM_VIEW){ const XB = /excel|xlsx|إكسل|اكسل|نسخ كجدول|copy as table/i, hideX = root => { for (const b of (root.querySelectorAll ? root.querySelectorAll('button, a.btn, [role="button"]') : [])) if (XB.test(b.textContent || '') || XB.test(b.title || '') || /\.xlsx$/i.test(b.getAttribute('download') || '')) b.remove(); };
+if (window.FSM_VIEW){ const XB = /excel|xlsx|إكسل|اكسل|نسخ كجدول|copy as table|⬇|📥|تحميل|download/i, hideX = root => { for (const b of (root.querySelectorAll ? root.querySelectorAll('button, a.btn, [role="button"]') : [])) if (XB.test(b.textContent || '') || XB.test(b.title || '') || /\.xlsx$/i.test(b.getAttribute('download') || '')) b.remove(); };
   const go = () => { hideX(document); new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1){ if (n.matches && n.matches('button, a.btn') && (XB.test(n.textContent || '') || XB.test(n.title || ''))) { n.remove(); continue; } hideX(n); } }).observe(document.body, {childList: true, subtree: true}); };
   if (document.body) go(); else document.addEventListener('DOMContentLoaded', go); }
 const BAK_DB = ['kpi_hist', 'lk', 'support', 'cab_fu'];   // «تدفق الطلبات» lives in localStorage (fsm_flow) and goes with it   // 'file' / 'lkfile' are file links of this device only
